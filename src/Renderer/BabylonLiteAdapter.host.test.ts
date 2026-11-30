@@ -458,17 +458,6 @@ describe('BabylonLiteAdapter glow layer host', () => {
     expect(layer()!.isIncluded(node)).toBe(false);
   });
 
-  it('addGlowNodeWith answers false until a glow layer is up, then enrols the node with its glow material', () => {
-    const { a, layer } = ready();
-    const node = { plugin: 'sky' };
-    const black = { _buildGroup: {} };
-    expect(a.addGlowNodeWith(node, black)).toBe(false);
-    a.setGlowLayer({ intensity: 0.5 });
-    expect(a.addGlowNodeWith(node, black)).toBe(true);
-    expect(layer()!.isIncluded(node)).toBe(true);
-    expect((layer() as unknown as { enrolled: Map<unknown, unknown> }).enrolled.get(node)).toBe(black);
-  });
-
   it('addGlowMesh enrols the node behind a handle, also when it came before the layer', () => {
     const { a, layer } = ready();
     const node = { mesh: 1 };

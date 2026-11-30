@@ -2643,18 +2643,6 @@ export class BabylonLiteAdapter implements RendererAdapter {
     this.glowLayer.include(node, ownMaterial);
     return true;
   }
-  /**
-   * Enrol a plugin's node to draw `material` in the glow buffer, not its own
-   * and not its emissive: a black copy of a sky's shader, say, so the sky
-   * hides the glow behind it (Babylon draws an un-emissive ShaderMaterial
-   * black). Its own method, so a plugin on an older adapter finds none and
-   * skips it rather than enrolling the sky to glow. False when no layer is up.
-   */
-  addGlowNodeWith(node: object, material: object): boolean {
-    if (!this.glowSpec || !this.glowLayer) return false;
-    this.glowLayer.include(node, material);
-    return true;
-  }
   /** Take a plugin's node out of the glow layer. */
   removeGlowNode(node: object): void {
     this.glowLayer?.exclude(node);

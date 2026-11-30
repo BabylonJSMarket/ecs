@@ -9,9 +9,6 @@
  *     anything else — a plugin's ShaderMaterial — draws its own material, as
  *     does a mesh enrolled with `ownMaterial` (Babylon's
  *     `referenceMeshToUseItsOwnMaterial`);
- *   - a mesh enrolled WITH a material draws that one instead: a plugin's black
- *     copy of its shader, say, so a sky that covers the scene hides the glow
- *     behind it as Babylon's neutral-black ShaderMaterial does;
  *   - the buffer is cleared to Babylon's neutral colour (0,0,0,1), blurred
  *     twice — once at its own size, once again at half that — and the two
  *     blurs are summed, times `intensity`, and drawn with ALPHA_ADD
@@ -286,8 +283,8 @@ const lit = (m: LiteGlowMaterial): boolean => {
 export class LiteGlowLayer {
   private settings: LiteGlowSettings | null = null;
   private set: GlowSet | null = null;
-  /** Enrolled nodes; a node stands for its subtree. Value: draw its own material, or this one. */
-  private readonly enrolled = new Map<unknown, boolean | LiteGlowMaterial>();
+  /** Enrolled nodes; a node stands for its subtree. Value: draw its own material. */
+  private readonly enrolled = new Map<unknown, boolean>();
 
   constructor(
     private readonly L: LiteGlowModule,
@@ -305,11 +302,8 @@ export class LiteGlowLayer {
     }
   }
 
-  /**
-   * Enrol a node (and its subtree). `ownMaterial` true draws its own material,
-   * not its emissive; a material draws that one in the glow buffer.
-   */
-  include(node: unknown, ownMaterial: boolean | LiteGlowMaterial = false): void {
+  /** Enrol a node (and its subtree). `ownMaterial` draws its own material, not its emissive. */
+  include(node: unknown, ownMaterial = false): void {
     if (this.settings) this.enrolled.set(node, ownMaterial);
   }
   exclude(node: unknown): void {
@@ -353,7 +347,7 @@ export class LiteGlowLayer {
     this.L.setEffectUniforms(p.wrapper, p.uniforms);
   }
 
-  private enrolment(mesh: LiteGlowMesh): boolean | LiteGlowMaterial | undefined {
+  private enrolment(mesh: LiteGlowMesh): boolean | undefined {
     let n: unknown = mesh;
     for (let depth = 0; n && depth < 64; depth++) {
       const own = this.enrolled.get(n);
@@ -437,7 +431,6 @@ export class LiteGlowLayer {
     if (!source) return null;
     const own = this.enrolment(mesh);
     if (own === undefined) return null;
-    if (typeof own === 'object') return { kind: 'own', source: own };
     if (!own && lit(source)) return { kind: 'emissive', source };
     return this.buildable(source) ? { kind: 'own', source } : null;
   }
@@ -506,7 +499,7 @@ export class LiteGlowLayer {
    * their family's builder on their group; every ShaderMaterial shares ONE
    * group (Lite 1.37) whose builder is the scene's, in `_groups`, once the
    * scene has built a shader mesh. Reading only the group's own field turned
-   * away every plugin shader, so none ever glowed or blacked out the glow.
+   * away every plugin shader, so none ever glowed.
    */
   private buildable(m: LiteGlowMaterial): boolean {
     const bg = m._buildGroup;
