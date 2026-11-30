@@ -9,6 +9,9 @@
  *     anything else — a plugin's ShaderMaterial — draws its own material, as
  *     does a mesh enrolled with `ownMaterial` (Babylon's
  *     `referenceMeshToUseItsOwnMaterial`);
+ *   - a mesh enrolled WITH a material draws that one instead: a plugin's black
+ *     copy of its shader, say, so a sky that covers the scene hides the glow
+ *     behind it as Babylon's neutral-black ShaderMaterial does;
  *   - the buffer is cleared to Babylon's neutral colour (0,0,0,1), blurred
  *     twice — once at its own size, once again at half that — and the two
  *     blurs are summed, times `intensity`, and drawn with ALPHA_ADD
@@ -45,6 +48,8 @@
  *   - No task removal (see the AmbientOcclusion plugin): each task sits behind
  *     a gate, and a resize or a new `textureRatio` retires the set and adds a
  *     fresh one. A few inert task objects stay in the graph per resize.
+ *   - A ShaderMaterial's builder is not on its build group (one group for all
+ *     shaders) but in the scene's `_groups`, read there (`buildable`).
  *   - A task added after the scene registered is never recorded: the gate
  *     records on first use. A RenderTask recorded with NO meshes draws the
  *     whole scene, so the gates hold off until something is enrolled.
@@ -89,6 +94,8 @@ export interface LiteGlowScene {
   meshes: ReadonlyArray<LiteGlowMesh>;
   surface: { canvas: { width: number; height: number }; scRT: Opaque };
   _meshDisposables?: Map<unknown, unknown>;
+  /** Internal: each build group the scene has built, with its rebuild (`r`). */
+  _groups?: Map<unknown, { r?: unknown }>;
 }
 export interface LiteGlowModule {
   createRenderTargetTexture(engine: Opaque, d: {
@@ -279,8 +286,8 @@ const lit = (m: LiteGlowMaterial): boolean => {
 export class LiteGlowLayer {
   private settings: LiteGlowSettings | null = null;
   private set: GlowSet | null = null;
-  /** Enrolled nodes; a node stands for its subtree. Value: draw its own material. */
-  private readonly enrolled = new Map<unknown, boolean>();
+  /** Enrolled nodes; a node stands for its subtree. Value: draw its own material, or this one. */
+  private readonly enrolled = new Map<unknown, boolean | LiteGlowMaterial>();
 
   constructor(
     private readonly L: LiteGlowModule,
@@ -298,8 +305,11 @@ export class LiteGlowLayer {
     }
   }
 
-  /** Enrol a node (and its subtree). `ownMaterial` draws its own material, not its emissive. */
-  include(node: unknown, ownMaterial = false): void {
+  /**
+   * Enrol a node (and its subtree). `ownMaterial` true draws its own material,
+   * not its emissive; a material draws that one in the glow buffer.
+   */
+  include(node: unknown, ownMaterial: boolean | LiteGlowMaterial = false): void {
     if (this.settings) this.enrolled.set(node, ownMaterial);
   }
   exclude(node: unknown): void {
@@ -343,7 +353,7 @@ export class LiteGlowLayer {
     this.L.setEffectUniforms(p.wrapper, p.uniforms);
   }
 
-  private enrolment(mesh: LiteGlowMesh): boolean | undefined {
+  private enrolment(mesh: LiteGlowMesh): boolean | LiteGlowMaterial | undefined {
     let n: unknown = mesh;
     for (let depth = 0; n && depth < 64; depth++) {
       const own = this.enrolled.get(n);
@@ -427,8 +437,9 @@ export class LiteGlowLayer {
     if (!source) return null;
     const own = this.enrolment(mesh);
     if (own === undefined) return null;
+    if (typeof own === 'object') return { kind: 'own', source: own };
     if (!own && lit(source)) return { kind: 'emissive', source };
-    return typeof source._buildGroup?._rebuildSingle === 'function' ? { kind: 'own', source } : null;
+    return this.buildable(source) ? { kind: 'own', source } : null;
   }
 
   private syncMeshes(set: GlowSet): void {
@@ -458,7 +469,7 @@ export class LiteGlowLayer {
     const stand = kind === 'emissive' ? this.emissiveStandIn(map) : undefined;
     const material = stand ?? source;
     // The family's builder must exist (Lite makes it with the first mesh of a family).
-    if (typeof material._buildGroup?._rebuildSingle !== 'function') return undefined;
+    if (!this.buildable(material)) return undefined;
     const entry: Entry = { kind, source, stand, map };
     if (stand) this.copyEmissive(entry);
     const store = this.scene._meshDisposables;
@@ -488,6 +499,19 @@ export class LiteGlowLayer {
     if (Array.isArray(t._opaqueBundles)) t._opaqueBundles.length = 0;
     t._lastVersion = -1;
     if (Array.isArray(e.disposers)) for (const fn of e.disposers) if (typeof fn === 'function') (fn as () => void)();
+  }
+
+  /**
+   * Lite can build `m` into a task. Standard, PBR and node materials carry
+   * their family's builder on their group; every ShaderMaterial shares ONE
+   * group (Lite 1.37) whose builder is the scene's, in `_groups`, once the
+   * scene has built a shader mesh. Reading only the group's own field turned
+   * away every plugin shader, so none ever glowed or blacked out the glow.
+   */
+  private buildable(m: LiteGlowMaterial): boolean {
+    const bg = m._buildGroup;
+    if (!bg) return false;
+    return typeof bg._rebuildSingle === 'function' || typeof this.scene._groups?.get(bg)?.r === 'function';
   }
 
   /** A fresh unlit Standard material whose colour is only the emissive (and its map). */

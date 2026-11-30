@@ -102,6 +102,30 @@ describe('SelectiveBloomPass', () => {
     expect(glowing.material).toBe(lit);
   });
 
+  it('a mesh that names its own glow material draws it, enrolled or not, shader or not', () => {
+    const { scene, pass } = make();
+    const black = new THREE.ShaderMaterial();
+    const skyMat = new THREE.ShaderMaterial({ transparent: true });
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(), skyMat);
+    sky.userData.glowMaterial = black;
+    const lampMat = new THREE.MeshStandardMaterial({ emissive: 0xffffff });
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(), lampMat);
+    lamp.layers.enable(GLOW_LAYER_INDEX);
+    lamp.userData.glowMaterial = black;
+    // The same shader with no glow material of its own: hidden, as before.
+    const haze = new THREE.Mesh(new THREE.SphereGeometry(), skyMat);
+    scene.add(sky, lamp, haze);
+    pass.prepareScene();
+    expect(sky.material).toBe(black);
+    expect(sky.visible).toBe(true);
+    expect(haze.visible).toBe(false);
+    expect(lamp.material).toBe(black);
+    pass.restoreScene();
+    expect(sky.material).toBe(skyMat);
+    expect(lamp.material).toBe(lampMat);
+    expect(haze.visible).toBe(true);
+  });
+
   it('resizes and disposes the blur', () => {
     const { pass } = make();
     pass.setSize(0, 10);

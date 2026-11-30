@@ -189,6 +189,23 @@ describe('LiteGlowLayer', () => {
     expect(h.layer.isIncluded(child)).toBe(true);
   });
 
+  it('a mesh enrolled with a material draws that one, lit or not, and keeps it while its own changes', () => {
+    const h = harness();
+    h.layer.setSettings({ intensity: 1 });
+    const black = { _buildGroup: SHADER };
+    const sky: LiteGlowMesh = { material: { _buildGroup: SHADER } };
+    const lamp: LiteGlowMesh = { material: { _buildGroup: STD, emissiveColor: [1, 1, 0] } };
+    h.scene.meshes.push(sky, lamp);
+    h.layer.include(sky, black);
+    h.layer.include(lamp, black);
+    h.layer.sync();
+    const rt = h.renderTasks[0]!;
+    expect(rt.added.map((x) => x.material)).toEqual([black, black]);
+    sky.material = { _buildGroup: SHADER };
+    h.layer.sync();
+    expect(rt.added).toHaveLength(2);
+  });
+
   it('a mesh that leaves, is excluded, changes material or map is taken out (and put back)', () => {
     const h = harness();
     h.layer.setSettings({ intensity: 1 });
@@ -223,6 +240,24 @@ describe('LiteGlowLayer', () => {
     h.layer.sync();
     expect(rt._renderables).toHaveLength(0);
     expect(h.run()).toBe(0);
+  });
+
+  it('a shader, whose shared group has no builder of its own, is built once the scene has built that group', () => {
+    const h = harness();
+    h.layer.setSettings({ intensity: 1 });
+    const shared = { _materialFamily: 'shader' };
+    const black = { _buildGroup: shared };
+    const sky: LiteGlowMesh = { material: { _buildGroup: shared } };
+    const own: LiteGlowMesh = { material: { _buildGroup: shared } };
+    h.scene.meshes.push(sky, own);
+    h.layer.include(sky, black);
+    h.layer.include(own, true);
+    h.layer.sync();
+    const rt = h.renderTasks[0]!;
+    expect(rt.added).toHaveLength(0);
+    h.scene._groups = new Map([[shared, { r: () => ({}) }]]);
+    h.layer.sync();
+    expect(rt.added.map((x) => [x.mesh, x.material])).toEqual([[sky, black], [own, own.material]]);
   });
 
   it('waits a frame when the stand-in family has no builder yet', () => {

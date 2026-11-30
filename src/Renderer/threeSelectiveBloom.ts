@@ -18,7 +18,11 @@
  *     unlit or custom (Basic, a plugin's ShaderMaterial);
  *   - every other opaque mesh draws black, so it still hides what is behind it;
  *   - every other transparent object, line, point cloud or sprite is hidden, so
- *     it neither glows nor blacks out a hole.
+ *     it neither glows nor blacks out a hole;
+ *   - but a mesh that names its own glow-pass material, `userData.glowMaterial`,
+ *     draws that, enrolled or not: a plugin's black copy of its sky shader, say,
+ *     so a sky drawn over the scene hides the glow behind it (on Babylon an
+ *     un-emissive ShaderMaterial enrolled in the layer draws black).
  * It then blurs that buffer with three's UnrealBloomPass (threshold 0: the
  * layer glows what is enrolled, however dim) and ADDS the blur to the frame.
  * The enrolled mesh itself is drawn by the scene pass as usual.
@@ -157,6 +161,12 @@ export class SelectiveBloomPass {
       const enrolled = o.layers.test(this.layer);
       const mesh = o as THREE.Mesh;
       if (mesh.isMesh) {
+        const stated = (o.userData as { glowMaterial?: THREE.Material } | undefined)?.glowMaterial;
+        if (stated) {
+          this.swapped.push({ o: mesh, m: mesh.material });
+          mesh.material = stated;
+          return;
+        }
         const mats = mesh.material;
         const one = Array.isArray(mats) ? mats[0] : mats;
         if (!one) return;
