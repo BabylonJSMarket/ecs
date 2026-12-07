@@ -524,6 +524,17 @@ export class BabylonLiteAdapter implements RendererAdapter {
   private onFrame?: (dt: number) => void;
   /** True once the per-frame onBeforeRender hook is installed (install once). */
   private onBeforeRenderHooked = false;
+  /**
+   * EnvironmentTexture's level. Babylon scales the whole scene's sky light by
+   * it; Lite has only a per-material `environmentIntensity`, so every PBR
+   * material in the scene gets its own strength times this, stamped once and
+   * again when the level changes (see applyEnvironmentLevel).
+   */
+  private envLevel = 1;
+  private envStamped = new WeakMap<object, { base: number; level: number }>();
+  /** Meshes counted at the last sweep, and whether the level moved since: sweep only then. */
+  private envSeen = -1;
+  private envMoved = false;
 
   // Reused per-frame scratch so thin-instance sweeps never allocate.
   private _tfMatrices?: Float32Array;
@@ -1700,7 +1711,7 @@ export class BabylonLiteAdapter implements RendererAdapter {
   setEnvironmentTexture(url: string, opts?: EnvironmentTextureOpts): void {
     // Fire-and-forget the async load so the sync contract is honored; we
     // don't await it. Errors are logged, not thrown. Lite has no scene-wide IBL
-    // strength, so opts.level is not applied.
+    // strength: opts.level is applied to each PBR material (applyEnvironmentLevel).
     //
     // By file type, as Babylon's own loader decides: a Babylon .env goes to
     // Lite's loadEnvironment (it used to be handed to the .hdr parser, which
@@ -1709,7 +1720,11 @@ export class BabylonLiteAdapter implements RendererAdapter {
     // scene.environmentTexture lights the scene and draws nothing.
     const scene = this.scene;
     if (!scene) return;
-    void opts;
+    const level = opts?.level ?? 1;
+    if (level !== this.envLevel) {
+      this.envLevel = level;
+      this.envMoved = true;
+    }
     const isEnv = /\.env($|[?#])/i.test(url);
     const load = isEnv
       ? import('./liteEnvironmentBrdf').then(({ LITE_ENVIRONMENT_BRDF_URL }) =>
@@ -2809,6 +2824,7 @@ export class BabylonLiteAdapter implements RendererAdapter {
         this.inFrame = true;
         try {
           this.widenPbrGroupForLateMeshes(scene);
+          this.applyEnvironmentLevel(scene);
           this.buildLateMaterialGroups(scene);
           if (this.pendingCasters.size) this.flushCasters();
           const now = performance.now();
@@ -2915,6 +2931,33 @@ export class BabylonLiteAdapter implements RendererAdapter {
    * build replaces it. Internal fields, each checked; a Lite without them
    * leaves this a no-op.
    */
+  /**
+   * Give every PBR material in the scene its sky light at EnvironmentTexture's
+   * level: its own `environmentIntensity` (1 when unset) times the level.
+   * Runs when the scene has a different number of meshes or the level moved,
+   * so a mesh added late (a plugin's, a GLB) is caught on its first frame.
+   * Skyboxes and unlit materials are left alone.
+   */
+  applyEnvironmentLevel(scene: BLNS.SceneContext): void {
+    const meshes = (scene as unknown as { meshes?: readonly { material?: unknown }[] }).meshes;
+    if (!meshes || (meshes.length === this.envSeen && !this.envMoved)) return;
+    this.envSeen = meshes.length;
+    this.envMoved = false;
+    for (const mesh of meshes) {
+      const mat = mesh.material as (Record<string, unknown> & { environmentIntensity?: number; _buildGroup?: { _materialFamily?: string } }) | null | undefined;
+      if (!mat || typeof mat !== 'object' || mat._buildGroup?._materialFamily !== 'pbr' || mat._skyboxMode || mat._unlit) continue;
+      let rec = this.envStamped.get(mat);
+      if (!rec) {
+        rec = { base: mat.environmentIntensity ?? 1, level: 1 };
+        this.envStamped.set(mat, rec);
+      }
+      if (rec.level === this.envLevel) continue;
+      rec.level = this.envLevel;
+      mat.environmentIntensity = rec.base * this.envLevel;
+      BL.markMaterialUboDirty(mat as unknown as BLNS.Material);
+    }
+  }
+
   private widenPbrGroupForLateMeshes(scene: BLNS.SceneContext): void {
     const s = scene as unknown as LiteSceneInternals;
     const groups = s._groups;

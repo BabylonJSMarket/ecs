@@ -47,6 +47,9 @@ vi.mock('@babylonjs/lite', async (importOriginal) => ({
   addToScene: vi.fn(),
   // Texture maps: resolve at once, no device.
   loadTexture2D: vi.fn(async (_engine: unknown, url: string) => ({ url })),
+  // The sky: no device to load it on, nothing to upload.
+  loadHdrEnvironment: vi.fn(() => ({})),
+  markMaterialUboDirty: vi.fn(),
 }));
 
 const { BabylonLiteAdapter } = await import('./BabylonLiteAdapter');
@@ -669,5 +672,70 @@ describe('BabylonLiteAdapter thin-instance primer', () => {
     expect(count).toBe(1);
     expect(Array.from(matrices as Float32Array)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]);
     expect((BL.addToScene as unknown as ReturnType<typeof vi.fn>).mock.calls.at(-1)).toEqual([scene, box]);
+  });
+
+  it('lights every PBR material at the environment level, as Babylon does scene-wide: late meshes too, and again when the level moves', async () => {
+    const BL = await import('@babylonjs/lite');
+    const dirty = vi.mocked(BL.markMaterialUboDirty);
+    dirty.mockClear();
+    const a = new BabylonLiteAdapter();
+    const pbr = (more: Record<string, unknown> = {}) => ({ _buildGroup: { _materialFamily: 'pbr' }, ...more }) as Record<string, unknown>;
+    const plain = pbr(), dim = pbr({ environmentIntensity: 0.5 }), sky = pbr({ _skyboxMode: true }), flat = pbr({ _unlit: true });
+    const standard = { _buildGroup: { _materialFamily: 'standard' } } as Record<string, unknown>;
+    const scene = { meshes: [{ material: plain }, { material: dim }, { material: sky }, { material: flat }, { material: standard }, { material: null }, {}] };
+    internals(a).scene = scene;
+    // Level 1 (unset): nothing changes.
+    a.applyEnvironmentLevel(scene as never);
+    expect(plain.environmentIntensity).toBeUndefined();
+    a.setEnvironmentTexture('/sky.hdr', { level: 0.25 });
+    a.applyEnvironmentLevel(scene as never);
+    expect(plain.environmentIntensity).toBe(0.25);
+    expect(dim.environmentIntensity).toBe(0.125);
+    expect(sky.environmentIntensity).toBeUndefined();
+    expect(flat.environmentIntensity).toBeUndefined();
+    expect(standard.environmentIntensity).toBeUndefined();
+    expect(dirty).toHaveBeenCalledTimes(2);
+    // Nothing new: no sweep.
+    a.applyEnvironmentLevel(scene as never);
+    expect(dirty).toHaveBeenCalledTimes(2);
+    // A mesh added late is caught; the stamped ones are not stamped twice.
+    const late = pbr();
+    scene.meshes.push({ material: late });
+    a.applyEnvironmentLevel(scene as never);
+    expect(late.environmentIntensity).toBe(0.25);
+    expect(plain.environmentIntensity).toBe(0.25);
+    expect(dirty).toHaveBeenCalledTimes(3);
+    // A new level, from each material's own strength.
+    a.setEnvironmentTexture('/sky2.hdr', { level: 0.5 });
+    a.setEnvironmentTexture('/sky2.hdr', { level: 0.5 });
+    a.applyEnvironmentLevel(scene as never);
+    expect(plain.environmentIntensity).toBe(0.5);
+    expect(dim.environmentIntensity).toBe(0.25);
+    // No level is 1; a scene with no mesh list is left alone.
+    a.setEnvironmentTexture('/sky3.hdr');
+    a.applyEnvironmentLevel(scene as never);
+    expect(plain.environmentIntensity).toBe(1);
+    a.applyEnvironmentLevel({} as never);
+  });
+
+  it('setActiveCamera draws from a free or an orbit camera it made; an unknown handle, or no scene, changes nothing', () => {
+    const a = new BabylonLiteAdapter();
+    const free = { camera: { kind: 'free' }, orientation: { x: 0, y: 0, z: 0, w: 1 } };
+    const orbit = { camera: { kind: 'orbit' } };
+    const fh = { __handle: 'free' } as unknown as CameraHandle, oh = { __handle: 'orbit' } as unknown as CameraHandle;
+    const any = a as unknown as { perspectiveCameras: Map<CameraHandle, unknown>; activePerspective: unknown };
+    any.perspectiveCameras.set(fh, free);
+    internals(a).cameras.set(oh, orbit);
+    a.setActiveCamera(fh);
+    const scene = { camera: null as unknown };
+    internals(a).scene = scene;
+    a.setActiveCamera(fh);
+    expect(scene.camera).toBe(free.camera);
+    expect(any.activePerspective).toBe(free);
+    a.setActiveCamera(oh);
+    expect(scene.camera).toBe(orbit.camera);
+    expect(any.activePerspective).toBeUndefined();
+    a.setActiveCamera({ __handle: 'nope' } as unknown as CameraHandle);
+    expect(scene.camera).toBe(orbit.camera);
   });
 });
