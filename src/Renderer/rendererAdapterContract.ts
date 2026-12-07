@@ -924,6 +924,23 @@ export function runRendererAdapterContract(
         expect(behind.x).toBe(123);
       });
 
+      it('setActiveCamera hands the view between cameras: worldToScreen looks through the one made active', () => {
+        const ahead = adapter.createPerspectiveCamera('ahead', persp);
+        adapter.setCameraPose(ahead, [0, 0, 0], { x: 0, y: 0, z: 0, w: 1 });
+        const back = adapter.createPerspectiveCamera('back', persp);
+        adapter.setCameraPose(back, [0, 0, 0], lookDownNegZ);
+        const out: ScreenPoint = { x: NaN, y: NaN };
+        // The last made is active: it looks down −Z.
+        expect(adapter.worldToScreen(0, 0, 10, out)).toBe(false);
+        adapter.setActiveCamera(ahead);
+        expect(adapter.worldToScreen(0, 0, 10, out)).toBe(true);
+        adapter.setActiveCamera(back);
+        expect(adapter.worldToScreen(0, 0, 10, out)).toBe(false);
+        // An unknown handle changes nothing.
+        adapter.setActiveCamera({} as CameraHandle);
+        expect(adapter.worldToScreen(0, 0, -10, out)).toBe(true);
+      });
+
       if (!options.skipProjection) {
         it('worldToScreen projects an in-front point to finite pixels', () => {
           const h = adapter.createPerspectiveCamera('hud', persp);

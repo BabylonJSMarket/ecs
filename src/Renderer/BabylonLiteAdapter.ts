@@ -1435,6 +1435,22 @@ export class BabylonLiteAdapter implements RendererAdapter {
     return handle;
   }
 
+  setActiveCamera(h: CameraHandle): void {
+    const scene = this.scene;
+    if (!scene) return;
+    const free = this.perspectiveCameras.get(h);
+    if (free) {
+      scene.camera = free.camera;
+      this.activePerspective = free;
+      return;
+    }
+    const arc = this.cameras.get(h);
+    if (!arc) return;
+    scene.camera = arc.camera;
+    // worldToScreen projects through the free camera only: none is active now.
+    this.activePerspective = undefined;
+  }
+
   setCameraPose(h: CameraHandle, position: Vec3, orientation: Quaternion): void {
     const entry = this.perspectiveCameras.get(h);
     if (!entry) return;

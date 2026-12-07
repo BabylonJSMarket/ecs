@@ -1888,6 +1888,11 @@ export class BabylonAdapter implements RendererAdapter {
     return handle;
   }
 
+  setActiveCamera(h: CameraHandle): void {
+    const camera = this.perspectiveCameras.get(h) ?? this.cameras.get(h);
+    if (camera && this.scene) this.scene.activeCamera = camera;
+  }
+
   setCameraPose(h: CameraHandle, position: Vec3, orientation: QuaternionSpec): void {
     const camera = this.perspectiveCameras.get(h);
     if (!camera) return;

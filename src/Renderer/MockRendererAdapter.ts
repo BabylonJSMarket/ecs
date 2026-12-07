@@ -449,6 +449,10 @@ export class MockRendererAdapter implements RendererAdapter {
     this.record('createPerspectiveCamera', id, spec);
     return h;
   }
+  setActiveCamera(h: CameraHandle): void {
+    if (this.perspectiveCameras.has(h)) this.activePerspectiveCamera = h;
+    this.record('setActiveCamera', h);
+  }
   setCameraPose(h: CameraHandle, position: Vec3, orientation: Quaternion): void {
     const rec = this.perspectiveCameras.get(h);
     if (rec) {

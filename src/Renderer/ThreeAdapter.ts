@@ -2076,6 +2076,11 @@ export class ThreeAdapter implements RendererAdapter {
     return this._perspLookFlip;
   }
 
+  setActiveCamera(h: CameraHandle): void {
+    // Arc and free cameras share the registry; renderCamera() and worldToScreen() read this.
+    if (this.cameras.has(h)) this.activePerspectiveCamera = h;
+  }
+
   setCameraPose(h: CameraHandle, position: Vec3, orientation: Quaternion): void {
     const entry = this.cameras.get(h);
     // No-op on an unknown handle or an arc camera (those carry OrbitControls and

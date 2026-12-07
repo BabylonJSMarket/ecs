@@ -1343,6 +1343,14 @@ export interface RendererAdapter {
    * BabylonLite: stored on its view matrix). No-op on an unknown / non-perspective
    * handle.
    */
+  /**
+   * Make a camera this adapter made the one the scene draws from, and the one
+   * {@link worldToScreen} projects through. Every camera create takes the
+   * active slot, so a second camera component (a cutscene, a mine shaft seen
+   * side-on) needs this to hand the view back to the first without remaking it.
+   * Accepts a perspective or an arc camera handle; an unknown handle is a no-op.
+   */
+  setActiveCamera(h: CameraHandle): void;
   setCameraPose(h: CameraHandle, position: Vec3, orientation: Quaternion): void;
   /**
    * Read a perspective camera's current pose: world-space position into
