@@ -98,6 +98,38 @@ type LiteMesh = BLNS.Mesh;
  * whole subtree goes (Lite's `setMeshVisible`); hiding only the empty root
  * would leave every part on screen.
  */
+/** A node's local matrix (column-major): its glTF matrix, or T · R · S from its transform. */
+export function localMatrixOf(n: {
+  _localMatrix?: ArrayLike<number>;
+  position?: { x: number; y: number; z: number };
+  rotationQuaternion?: { x: number; y: number; z: number; w: number };
+  scaling?: { x: number; y: number; z: number };
+}): number[] {
+  if (n._localMatrix) return Array.from(n._localMatrix);
+  const p = n.position ?? { x: 0, y: 0, z: 0 };
+  const q = n.rotationQuaternion ?? { x: 0, y: 0, z: 0, w: 1 };
+  const s = n.scaling ?? { x: 1, y: 1, z: 1 };
+  const { x, y, z, w } = q;
+  const xx = x * x, yy = y * y, zz = z * z, xy = x * y, xz = x * z, yz = y * z, wx = w * x, wy = w * y, wz = w * z;
+  return [
+    (1 - 2 * (yy + zz)) * s.x, 2 * (xy + wz) * s.x, 2 * (xz - wy) * s.x, 0,
+    2 * (xy - wz) * s.y, (1 - 2 * (xx + zz)) * s.y, 2 * (yz + wx) * s.y, 0,
+    2 * (xz + wy) * s.z, 2 * (yz - wx) * s.z, (1 - 2 * (xx + yy)) * s.z, 0,
+    p.x, p.y, p.z, 1,
+  ];
+}
+
+/** a · b, both column-major 4×4. */
+export function mat4Mul(a: ArrayLike<number>, b: ArrayLike<number>): number[] {
+  const o = new Array<number>(16);
+  for (let c = 0; c < 4; c++) {
+    for (let r = 0; r < 4; r++) {
+      o[c * 4 + r] = a[r]! * b[c * 4]! + a[4 + r]! * b[c * 4 + 1]! + a[8 + r]! * b[c * 4 + 2]! + a[12 + r]! * b[c * 4 + 3]!;
+    }
+  }
+  return o;
+}
+
 function setNodeVisible(node: LiteMesh, visible: boolean): void {
   // Lite 1.37 made SceneNode.visible read-only: setMeshVisible sets it down
   // the subtree and bumps Lite's private render version. A drawing mesh
@@ -475,6 +507,8 @@ export class BabylonLiteAdapter implements RendererAdapter {
   /** Loaded model templates, deduped by url (see loadModelTemplate). */
   private modelTemplates = new Map<string, LiteTemplate>();
   private instantiatedModelRoots = new Map<string, LiteMesh>();
+  /** Template roots already handed out as an instance: the next instance of that template is a copy. */
+  private takenTemplateRoots = new WeakSet<object>();
   /**
    * Texture handles, deduped by key. Babylon Lite's preview build doesn't wire a
    * URL→Texture2D loader through this adapter (see applyMaterialSpec), so the
@@ -1795,13 +1829,20 @@ export class BabylonLiteAdapter implements RendererAdapter {
   }
   private gltfRoots = new WeakSet<object>();
 
-  /** World-space AABB (Lite frame) of every mesh under `root` that carries a local box. */
-  private hierarchyBounds(root: LiteMesh): { min: [number, number, number]; max: [number, number, number] } | null {
+  /**
+   * World-space AABB (Lite frame) of every mesh under `root` that carries a
+   * local box. The matrices are composed here, down from the root's parent,
+   * not read from Lite's cached worldMatrix: a freshly loaded glTF's leaf mesh
+   * can hold a world matrix that leaves out its parent's scale (the stock
+   * headframe's 6.28 node scale), which fitted it at 8.4 times, not 1.345.
+   */
+  private hierarchyBounds(root: LiteMesh, hidden = false): { min: [number, number, number]; max: [number, number, number] } | null {
     const lo: [number, number, number] = [Infinity, Infinity, Infinity];
     const hi: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-    const walk = (n: LiteMesh): void => {
-      if (n.visible !== false && n.boundMin && n.boundMax) {
-        const m = n.worldMatrix;
+    const top = (root as { parent?: LiteMesh | null }).parent;
+    const walk = (n: LiteMesh, parent: ArrayLike<number> | null): void => {
+      const m = parent ? mat4Mul(parent, localMatrixOf(n)) : localMatrixOf(n);
+      if ((hidden || n.visible !== false) && n.boundMin && n.boundMax) {
         for (let c = 0; c < 8; c++) {
           const x = c & 1 ? n.boundMax[0] : n.boundMin[0];
           const y = c & 2 ? n.boundMax[1] : n.boundMin[1];
@@ -1813,9 +1854,9 @@ export class BabylonLiteAdapter implements RendererAdapter {
           }
         }
       }
-      for (const ch of n.children ?? []) walk(ch as LiteMesh);
+      for (const ch of n.children ?? []) walk(ch as LiteMesh, m);
     };
-    walk(root);
+    walk(root, top ? top.worldMatrix : null);
     return Number.isFinite(lo[0]) ? { min: lo, max: hi } : null;
   }
 
@@ -1842,7 +1883,8 @@ export class BabylonLiteAdapter implements RendererAdapter {
     root.position.set(0, 0, 0);
     root.rotationQuaternion.set(0, 0, 0, 1);
     this.seatGltfRoot(root, 1);
-    const b = this.hierarchyBounds(root);
+    // A parked (hidden) model has no visible box; measure its hidden parts rather than fit a 1 m guess.
+    const b = this.hierarchyBounds(root) ?? this.hierarchyBounds(root, true);
     const sx = b ? b.max[0] - b.min[0] : 1;
     const sy = b ? b.max[1] - b.min[1] : 1;
     const sz = b ? b.max[2] - b.min[2] : 1;
@@ -1960,13 +2002,21 @@ export class BabylonLiteAdapter implements RendererAdapter {
         `BabylonLiteAdapter.instantiateModel: template not loaded for "${url}" — await loadModelTemplate first`,
       );
     }
-    // Babylon Lite's preview build has no documented container/skeleton clone
-    // helper, so a single template can't be cheaply duplicated per entity. We
-    // reuse the template's root as the instance (correct for one instance; a
-    // true pool of N skinned clones needs a Lite clone API). Provisional.
-    const root = (template.container.entities[0] ?? this.firstMeshEntity(template.container)) as
+    // The first instance is the template's own root, so the template's clips
+    // drive it. Every later one is a copy (Lite's cloneTransformNode: the GPU
+    // buffers are shared, the transforms and visibility are its own), reset
+    // to rest. A copy shares the template's skeleton, so a skinned copy poses
+    // with the first instance rather than on its own.
+    const source = (template.container.entities[0] ?? this.firstMeshEntity(template.container)) as
       | LiteMesh
       | undefined;
+    let root = source;
+    if (source && this.takenTemplateRoots.has(source)) {
+      root = BL.cloneTransformNode(source as unknown as BLNS.SceneNode) as unknown as LiteMesh;
+      root.position.set(0, 0, 0);
+      root.rotationQuaternion.set(0, 0, 0, 1);
+      setNodeVisible(root, true);
+    } else if (source) this.takenTemplateRoots.add(source);
     const handle = this.makeHandle<MeshHandle>('model', id);
     if (root) {
       root.name = id;

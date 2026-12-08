@@ -50,7 +50,16 @@ vi.mock('@babylonjs/lite', async (importOriginal) => ({
   // The sky: no device to load it on, nothing to upload.
   loadHdrEnvironment: vi.fn(() => ({})),
   markMaterialUboDirty: vi.fn(),
+  // A model's second instance: record the copy instead of walking GPU meshes.
+  cloneTransformNode: vi.fn((src: { name: string; children: unknown[] }) => fakeModelRoot(src.name + '_clone')),
 }));
+
+/** A glTF root as instantiateModel sees it: an empty node with a transform. */
+function fakeModelRoot(name: string) {
+  const v3 = () => ({ v: [0, 0, 0], x: 0, y: 0, z: 0, set(x: number, y: number, z: number) { this.v = [x, y, z]; this.x = x; this.y = y; this.z = z; } });
+  const q = { v: [0, 0, 0, 1], set(x: number, y: number, z: number, w: number) { this.v = [x, y, z, w]; } };
+  return { name, children: [] as unknown[], visible: true, position: v3(), scaling: v3(), rotationQuaternion: q };
+}
 
 const { BabylonLiteAdapter } = await import('./BabylonLiteAdapter');
 
@@ -433,10 +442,66 @@ describe('BabylonLiteAdapter plugin host accessors', () => {
     const a = new BabylonLiteAdapter();
     const v3 = () => ({ v: [0, 0, 0], x: 0, y: 0, z: 0, set(x: number, y: number, z: number) { this.v = [x, y, z]; this.x = x; this.y = y; this.z = z; } });
     const child = { name: 'hull', children: [], _gpu: {}, boundMin: [-1, 0, -0.5], boundMax: [1, 0.5, 0.5], worldMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
-    const root = { name: '__root__', children: [child], position: v3(), scaling: v3(), rotationQuaternion: { set: vi.fn() } };
+    const root = { name: '__root__', children: [child], position: v3(), scaling: v3(), rotationQuaternion: { x: 0, y: 0, z: 0, w: 1, set: vi.fn() } };
     (a as unknown as { applyModelFit(r: unknown, f: unknown, s: unknown): void }).applyModelFit(root, { fitLength: 4 }, { position: [1, 2, 3] });
     expect(root.scaling.v).toEqual([2, 2, -2]);
     expect(root.position.v).toEqual([1, 2, -3]);
+  });
+
+  it('fits a parked model by its hidden parts, not a 1 m guess (the town headframe drew 16 times too tall)', () => {
+    const a = new BabylonLiteAdapter();
+    const v3 = () => ({ v: [0, 0, 0], x: 0, y: 0, z: 0, set(x: number, y: number, z: number) { this.v = [x, y, z]; this.x = x; this.y = y; this.z = z; } });
+    const child = { name: 'frame', visible: false, children: [], _gpu: {}, boundMin: [-1, 0, -1], boundMax: [1, 8, 1], worldMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
+    const root = { name: '__root__', children: [child], position: v3(), scaling: v3(), rotationQuaternion: { x: 0, y: 0, z: 0, w: 1, set: vi.fn() } };
+    (a as unknown as { applyModelFit(r: unknown, f: unknown, s: unknown): void }).applyModelFit(root, { fitHeight: 16 }, {});
+    expect(root.scaling.v).toEqual([2, 2, -2]);
+  });
+
+  it("measures through its own matrices, not a leaf's stale worldMatrix that leaves out its parent's scale", () => {
+    const a = new BabylonLiteAdapter();
+    const v3 = (x = 0, y = 0, z = 0) => ({ v: [x, y, z], x, y, z, set(x: number, y: number, z: number) { this.v = [x, y, z]; this.x = x; this.y = y; this.z = z; } });
+    const q = () => ({ x: 0, y: 0, z: 0, w: 1, set: vi.fn() });
+    // The stock headframe: a node scaled 6.28 over a 1.9 m mesh, whose cached worldMatrix says 1.
+    const leaf = { name: 'Mesh_0', children: [], _gpu: {}, boundMin: [-0.5, 0, -0.5], boundMax: [0.5, 1.9, 0.5], worldMatrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
+    const node = { name: 'Mesh_0', children: [leaf], position: v3(), scaling: v3(6.28, 6.28, 6.28), rotationQuaternion: q() };
+    const root = { name: '__root__', children: [node], position: v3(), scaling: v3(), rotationQuaternion: q() };
+    (a as unknown as { applyModelFit(r: unknown, f: unknown, s: unknown): void }).applyModelFit(root, { fitHeight: 16 }, {});
+    expect(root.scaling.v[1]).toBeCloseTo(16 / (1.9 * 6.28), 6);
+  });
+
+  it('localMatrixOf takes a glTF matrix as it is, else T · R · S; mat4Mul composes column-major', async () => {
+    const { localMatrixOf, mat4Mul } = await import('./BabylonLiteAdapter');
+    const m = [2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 1, 2, 3, 1];
+    expect(localMatrixOf({ _localMatrix: m })).toEqual(m);
+    expect(localMatrixOf({})).toEqual([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    // A quarter turn about y takes +x to −z; scaled 2 on x, moved 5 along x.
+    const s = Math.SQRT1_2;
+    const r = localMatrixOf({ position: { x: 5, y: 0, z: 0 }, rotationQuaternion: { x: 0, y: s, z: 0, w: s }, scaling: { x: 2, y: 1, z: 1 } });
+    expect(r[0]).toBeCloseTo(0, 9);
+    expect(r[2]).toBeCloseTo(-2, 9);
+    expect(r[12]).toBe(5);
+    // The parent's scale reaches the child's translation.
+    const both = mat4Mul(m, [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 1, 1, 1, 1]);
+    expect(both.slice(12)).toEqual([3, 4, 5, 1]);
+  });
+
+  it('a second instance of one template is its own copy, at rest, with its own place', async () => {
+    const BL = await import('@babylonjs/lite');
+    const a = new BabylonLiteAdapter();
+    internals(a).scene = {};
+    const source = fakeModelRoot('__root__');
+    (a as unknown as { modelTemplates: Map<string, unknown> }).modelTemplates.set('/m.glb', { container: { entities: [source], animationGroups: [] }, animationNames: [] });
+    const h1 = a.instantiateModel('one', '/m.glb', { position: [1, 0, 2] });
+    const h2 = a.instantiateModel('two', '/m.glb', { position: [5, 0, 6] });
+    const first = a.getMeshObject(h1) as unknown as ReturnType<typeof fakeModelRoot>;
+    const second = a.getMeshObject(h2) as unknown as ReturnType<typeof fakeModelRoot>;
+    expect(first).toBe(source);
+    expect(second).not.toBe(source);
+    expect(BL.cloneTransformNode).toHaveBeenCalledTimes(1);
+    expect(first.position.v).toEqual([1, 0, -2]);
+    expect(second.position.v).toEqual([5, 0, -6]);
+    expect(second.rotationQuaternion.v).toEqual([0, 0, 0, 1]);
+    expect(a.getMeshRoot('two')).toBe(second);
   });
 });
 
