@@ -3634,22 +3634,30 @@ class RapierPhysics {
           ? R.RigidBodyDesc.kinematicPositionBased()
           : R.RigidBodyDesc.dynamic();
     desc.setTranslation(pos.x, pos.y, pos.z).setRotation(rot);
-    if (opts.motionType === 'dynamic') desc.setAdditionalMass(opts.mass);
     // Match BabylonAdapter's lockRotation: suppress tumbling but keep Y turns.
     if (opts.lockRotation) desc.enabledRotations(false, true, false);
     const body = this.world.createRigidBody(desc);
 
     let cd: RAPIER.ColliderDesc;
+    let volume: number;
     if (opts.shapeType === 'sphere') {
-      cd = R.ColliderDesc.ball(Math.max(half.x, half.y, half.z));
+      const r = Math.max(half.x, half.y, half.z);
+      cd = R.ColliderDesc.ball(r);
+      volume = (4 / 3) * Math.PI * r ** 3;
     } else if (opts.shapeType === 'capsule') {
       const radius = Math.max(half.x, half.z);
-      cd = R.ColliderDesc.capsule(Math.max(1e-3, half.y - radius), radius);
+      const halfHeight = Math.max(1e-3, half.y - radius);
+      cd = R.ColliderDesc.capsule(halfHeight, radius);
+      volume = Math.PI * radius * radius * (2 * halfHeight + (4 / 3) * radius);
     } else {
       cd = R.ColliderDesc.cuboid(half.x, half.y, half.z);
+      volume = 8 * half.x * half.y * half.z;
     }
-    // Density 0 so the body mass is exactly the additional mass set above.
-    cd.setRestitution(opts.restitution).setFriction(opts.friction).setDensity(0);
+    // The body's mass, spread through its shape: Rapier works the turning inertia
+    // out from the collider. (Mass added to the body with a density-0 collider
+    // has NO inertia, which Rapier reads as rotation locked: nothing could tip.)
+    const density = opts.motionType === 'dynamic' ? opts.mass / Math.max(1e-6, volume) : 0;
+    cd.setRestitution(opts.restitution).setFriction(opts.friction).setDensity(density);
     const collider = this.world.createCollider(cd, body);
 
     this.bodies.set(meshId, { body, collider, kinematic, drivenByMesh: false });
@@ -3718,6 +3726,37 @@ class RapierPhysics {
     rec.body.setRotation(rot, true);
     rec.body.setLinvel(lin, true);
     rec.body.setAngvel(ang, true);
+  }
+
+  /**
+   * Ball-and-socket joint between two bodies, each anchor in its own body's
+   * frame (the Physics plugin's `joinBodies`). Returns the joint's handle, or
+   * -1 when either body is missing. Removing a body removes its joints.
+   */
+  joinBodies(meshA: string, meshB: string, ax: number, ay: number, az: number, bx: number, by: number, bz: number, collide: boolean): number {
+    const a = this.bodies.get(meshA);
+    const b = this.bodies.get(meshB);
+    if (!a || !b) return -1;
+    const data = this.R.JointData.spherical({ x: ax, y: ay, z: az }, { x: bx, y: by, z: bz });
+    const joint = this.world.createImpulseJoint(data, a.body, b.body, true);
+    joint.setContactsEnabled(collide);
+    return joint.handle;
+  }
+
+  unjoin(handle: number): void {
+    const joint = this.world.getImpulseJoint(handle);
+    if (joint) this.world.removeImpulseJoint(joint, true);
+  }
+
+  /** Rapier's 16-bit membership and filter masks (the Physics plugin's `setBodyGroup`). */
+  setCollisionGroups(meshId: string, membership: number, filter: number): void {
+    this.bodies.get(meshId)?.collider.setCollisionGroups(((membership & 0xffff) << 16) | (filter & 0xffff));
+  }
+
+  setDamping(meshId: string, linear: number, angular: number): void {
+    const rec = this.bodies.get(meshId);
+    rec?.body.setLinearDamping(linear);
+    rec?.body.setAngularDamping(angular);
   }
 
   getRaw(meshId: string): { t: XYZ; r: XYZW; lv: XYZ; av: XYZ } | null {
