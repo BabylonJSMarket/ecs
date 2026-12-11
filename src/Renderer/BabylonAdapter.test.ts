@@ -738,3 +738,22 @@ describe('BabylonAdapter box UVs match Three', () => {
     }
   });
 });
+
+describe('BabylonAdapter setMeshBoundingBoxExtents — the box is where the mesh is', () => {
+  it('a box set after the world matrix was computed is in the world at once, not culled at the origin', () => {
+    const adapter = new BabylonAdapter();
+    adapter.engine = new NullEngine();
+    adapter.scene = new Scene(adapter.engine);
+    const h = adapter.createMesh('tread', { kind: 'box' }, {});
+    adapter.setMeshPosition(h, 50, 0, -30);
+    // A position read this frame computes the world matrix; nothing moves after it.
+    adapter.getMeshWorldPosition(h, [0, 0, 0]);
+    // A shaped part swaps its triangles and is given back its primitive's box (RoboballRobot treads).
+    adapter.setMeshGeometry(h, { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), indices: new Uint32Array([0, 1, 2]) });
+    adapter.setMeshBoundingBoxExtents(h, [-1, -1, -2], [1, 1, 2]);
+    const mesh = (adapter as unknown as { meshes: Map<unknown, AbstractMesh> }).meshes.get(h)!;
+    const c = mesh.getBoundingInfo().boundingBox.centerWorld;
+    expect([c.x, c.y, c.z]).toEqual([50, 0, -30]);
+    expect(mesh.getBoundingInfo().boundingBox.maximumWorld.z).toBeCloseTo(-28, 6);
+  });
+});

@@ -641,12 +641,13 @@ export class BabylonAdapter implements RendererAdapter {
   setMeshBoundingBoxExtents(h: MeshHandle, min: Vec3, max: Vec3): void {
     const mesh = this.meshes.get(h);
     if (!mesh) return;
-    mesh.setBoundingInfo(
-      new BoundingInfo(
-        new Vector3(min[0], min[1], min[2]),
-        new Vector3(max[0], max[1], max[2]),
-      ),
-    );
+    // A new BoundingInfo is in the mesh's own space; Babylon only moves it into the
+    // world when the world matrix next changes. A mesh whose matrix was already
+    // computed this frame (a position read, say) would be culled against a box at
+    // the origin until it moved again, so put it in the world now.
+    const info = new BoundingInfo(new Vector3(min[0], min[1], min[2]), new Vector3(max[0], max[1], max[2]));
+    mesh.setBoundingInfo(info);
+    info.update(mesh.getWorldMatrix());
   }
   getMeshBoundingBoxExtents(h: MeshHandle): { min: Vec3; max: Vec3 } | null {
     const mesh = this.meshes.get(h);
