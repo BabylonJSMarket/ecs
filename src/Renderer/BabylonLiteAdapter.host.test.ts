@@ -128,6 +128,21 @@ describe('BabylonLiteAdapter plugin host accessors', () => {
     expect(a.getMeshIdForBody(body!)).toBeUndefined();
   });
 
+  it('a mesh shape is the mesh itself when it holds still, and its convex hull when it flies', async () => {
+    const BLm = await import('@babylonjs/lite');
+    const make = vi.mocked(BLm.createPhysicsAggregate);
+    const a = new BabylonLiteAdapter();
+    internals(a).havokWorld = { fake: 'world' };
+    internals(a).havokReady = true;
+    internals(a).meshesByMeshId.set('cap', { name: 'cap' });
+    internals(a).meshesByMeshId.set('rock', { name: 'rock' });
+    const opts = { mass: 1, friction: 0.5, restitution: 0.2, shapeType: 'mesh' as const, lockRotation: false };
+    a.physicsCreateBody('cap', { ...opts, motionType: 'dynamic' });
+    expect(make.mock.calls.at(-1)![2]).toBe(4);
+    a.physicsCreateBody('rock', { ...opts, motionType: 'static' });
+    expect(make.mock.calls.at(-1)![2]).toBe(6);
+  });
+
   it('getMeshObject / getMeshRoot hand out the Lite mesh by handle and by id, null when unknown or disposed', () => {
     const a = new BabylonLiteAdapter();
     const mesh = { name: 'flame', children: [], visible: true, pickable: true };

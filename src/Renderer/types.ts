@@ -1813,10 +1813,10 @@ export interface PhysicsBodySnapshot {
  */
 export interface PhysicsBodyOpts {
   /**
-   * `'mesh'` collides with the mesh's own triangles — for a static or kinematic
-   * body only. No engine simulates a dynamic triangle soup; a dynamic body
-   * asking for it gets its bounding box and a warning. Adapters without a mesh
-   * collider (the pure-JS integrator) use the box for every motion type.
+   * `'mesh'` collides with the mesh's own triangles for a static or kinematic
+   * body. No engine simulates a dynamic triangle soup, so a dynamic body gets
+   * the convex hull of the mesh's vertices (a cap tumbles as a dome). Adapters
+   * without a mesh collider (the pure-JS integrator) use the box.
    */
   shapeType: 'sphere' | 'box' | 'capsule' | 'mesh';
   motionType: 'dynamic' | 'static' | 'kinematic';

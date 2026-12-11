@@ -2287,12 +2287,12 @@ export class BabylonLiteAdapter implements RendererAdapter {
       return true;
     }
     if (this.aggregates.has(meshId)) return true;
-    // PhysicsShapeType: SPHERE 0, CAPSULE 1, BOX 3, MESH 6. A mesh collider is
-    // static/animated only, so a dynamic body asking for one gets the box.
+    // PhysicsShapeType: SPHERE 0, CAPSULE 1, BOX 3, CONVEX_HULL 4, MESH 6. A mesh
+    // collider is static/animated only, so a dynamic body gets the hull of the mesh.
     const shapeType = (
       opts.shapeType === 'sphere' ? 0
         : opts.shapeType === 'capsule' ? 1
-          : opts.shapeType === 'mesh' && opts.motionType !== 'dynamic' ? 6
+          : opts.shapeType === 'mesh' ? (opts.motionType === 'dynamic' ? 4 : 6)
             : 3
     ) as unknown as BLNS.PhysicsShapeType;
     // Shape geometry is auto-sized from the mesh bounding box. mass 0 → static.

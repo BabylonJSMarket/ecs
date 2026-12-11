@@ -264,6 +264,20 @@ function hasWebAudio(): boolean {
   return typeof g.AudioContext === 'function' || typeof g.webkitAudioContext === 'function';
 }
 
+/** A mesh's vertices scaled into its own frame: what a dynamic 'mesh' body's convex hull wraps. */
+function hullPoints(mesh: THREE.Mesh): Float32Array | undefined {
+  const attr = mesh.geometry?.getAttribute?.('position');
+  if (!attr || attr.count < 4) return undefined;
+  const out = new Float32Array(attr.count * 3);
+  const sx = mesh.scale.x, sy = mesh.scale.y, sz = mesh.scale.z;
+  for (let i = 0; i < attr.count; i++) {
+    out[i * 3] = attr.getX(i) * sx;
+    out[i * 3 + 1] = attr.getY(i) * sy;
+    out[i * 3 + 2] = attr.getZ(i) * sz;
+  }
+  return out;
+}
+
 export class ThreeAdapter implements RendererAdapter {
   readonly kind = 'three' as const;
 
@@ -1122,6 +1136,7 @@ export class ThreeAdapter implements RendererAdapter {
       { x: mesh.position.x, y: mesh.position.y, z: mesh.position.z },
       { x: q.x, y: q.y, z: q.z, w: q.w },
       half,
+      opts.shapeType === 'mesh' && opts.motionType === 'dynamic' ? hullPoints(mesh) : undefined,
     );
     return true;
   }
@@ -3623,7 +3638,8 @@ class RapierPhysics {
     this.world.timestep = this.fixedDt;
   }
 
-  createBody(meshId: string, opts: PhysicsBodyOpts, pos: XYZ, rot: XYZW, half: XYZ): void {
+  /** `points`: a dynamic 'mesh' body's vertices (scaled, mesh frame), wrapped in their convex hull. */
+  createBody(meshId: string, opts: PhysicsBodyOpts, pos: XYZ, rot: XYZW, half: XYZ, points?: Float32Array): void {
     if (this.bodies.has(meshId)) return;
     const R = this.R;
     const kinematic = opts.motionType === 'kinematic';
@@ -3640,7 +3656,12 @@ class RapierPhysics {
 
     let cd: RAPIER.ColliderDesc;
     let volume: number;
-    if (opts.shapeType === 'sphere') {
+    const hull = points && points.length >= 12 ? R.ColliderDesc.convexHull(points) : null;
+    if (hull) {
+      // The hull's mass is set outright below: Rapier works its inertia out from the shape.
+      cd = hull;
+      volume = 0;
+    } else if (opts.shapeType === 'sphere') {
       const r = Math.max(half.x, half.y, half.z);
       cd = R.ColliderDesc.ball(r);
       volume = (4 / 3) * Math.PI * r ** 3;
@@ -3656,8 +3677,9 @@ class RapierPhysics {
     // The body's mass, spread through its shape: Rapier works the turning inertia
     // out from the collider. (Mass added to the body with a density-0 collider
     // has NO inertia, which Rapier reads as rotation locked: nothing could tip.)
-    const density = opts.motionType === 'dynamic' ? opts.mass / Math.max(1e-6, volume) : 0;
-    cd.setRestitution(opts.restitution).setFriction(opts.friction).setDensity(density);
+    cd.setRestitution(opts.restitution).setFriction(opts.friction);
+    if (hull) cd.setMass(opts.motionType === 'dynamic' ? opts.mass : 0);
+    else cd.setDensity(opts.motionType === 'dynamic' ? opts.mass / Math.max(1e-6, volume) : 0);
     const collider = this.world.createCollider(cd, body);
 
     this.bodies.set(meshId, { body, collider, kinematic, drivenByMesh: false });

@@ -410,7 +410,12 @@ export class World {
     }
 
     this._initialized = true;
-    this.systems.forEach(system => system.initialize());
+    // Over a copy: a system may add others in its onInitialize, and addSystem
+    // re-sorts the list in place, so walking the live list skipped whichever
+    // systems the sort moved past the cursor (Roboball's robot adds two, and the
+    // Physics and SpotLight systems at the end never started). The added ones
+    // are initialized by addSystem itself, the world being initialized now.
+    for (const system of [...this.systems]) system.initialize();
     // Re-sort: a system may have set its priority during initialize.
     this.sortSystems();
     this.eventBus.emit('world.initialized', { world: this });
@@ -426,7 +431,8 @@ export class World {
     }
 
     this.running = false;
-    this.systems.forEach(system => system.shutdown());
+    // Over a copy, for the same reason: a system's onShutdown may remove others.
+    for (const system of [...this.systems]) system.shutdown();
     this._initialized = false;
     this.eventBus.emit('world.shutdown', { world: this });
   }

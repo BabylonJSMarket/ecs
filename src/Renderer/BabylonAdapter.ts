@@ -244,7 +244,6 @@ export class BabylonAdapter implements RendererAdapter {
   private _qFrom = new Vector3();
   private _qTo = new Vector3();
   private _qRot = Quaternion.Identity();
-  private meshShapeWarned = false;
   private lights = new Map<LightHandle, BabylonHemisphericLight | BabylonDirectionalLight | PointLight | SpotLight>();
   // ─── Spatial audio (Babylon AudioEngineV2, brought up lazily by initAudio) ───
   private audioEngine: AudioEngineV2 | null = null;
@@ -2407,14 +2406,11 @@ export class BabylonAdapter implements RendererAdapter {
       case 'mesh':
         // The mesh's own triangles. Havok builds the collider from the vertex
         // buffer as it stands, so a procedural rock displaced before this call
-        // collides with exactly what it draws. Static and animated bodies only:
-        // a dynamic triangle soup is not a thing any engine simulates.
+        // collides with exactly what it draws. No engine simulates a dynamic
+        // triangle soup, so a dynamic body gets the convex hull of those
+        // vertices: a cap tumbles as a dome, not a ball or a crate.
         if (opts.motionType === 'dynamic') {
-          if (!this.meshShapeWarned) {
-            this.meshShapeWarned = true;
-            console.warn(`BabylonAdapter.physicsCreateBody: "${meshId}" asked for a mesh shape on a dynamic body; using its bounding box.`);
-          }
-          shape = PhysicsShapeType.BOX;
+          shape = PhysicsShapeType.CONVEX_HULL;
         } else {
           shape = PhysicsShapeType.MESH;
         }
