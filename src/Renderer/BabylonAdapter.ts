@@ -218,6 +218,14 @@ export class BabylonAdapter implements RendererAdapter {
    */
   private physicsHz = 0;
   private physicsPaused = false;
+  /**
+   * Game time owed to Havok by the ECS (`physicsStep`), or null while nothing
+   * has called it. Once a world steps physics, Havok advances by the world's
+   * own dt (timeScale and all) at the next render, not by the render's real
+   * time, so slow motion, a sped-up game and a paused world hold for the
+   * bodies too, as they do under Three and Babylon Lite.
+   */
+  private physicsOwed: number | null = null;
   /** Each kinematic body's pose at the end of the last step, to sweep from. */
   private kinematicPrev = new Map<PhysicsBody, { p: Vector3; q: Quaternion }>();
   private havokReady = false;
@@ -2510,7 +2518,13 @@ export class BabylonAdapter implements RendererAdapter {
     const plugin = this.havokPlugin;
     const engine = this.scene?.getPhysicsEngine();
     if (!plugin || !engine || this.physicsPaused) return;
-    if (delta > 0.1) delta = 0.1;
+    if (this.physicsOwed !== null) {
+      // The world's time since the last step, once: a second render with no tick between steps nothing.
+      delta = this.physicsOwed;
+      this.physicsOwed = 0;
+      if (delta <= 0) return;
+      if (delta > 0.1) delta = 0.1;
+    } else if (delta > 0.1) delta = 0.1;
     else if (delta <= 0) delta = 1 / 60;
     const n = this.physicsHz > 0 ? Math.min(16, Math.max(1, Math.ceil(delta * this.physicsHz - 1e-6))) : 1;
     const bodies = (engine as unknown as { getBodies(): PhysicsBody[] }).getBodies();
@@ -2537,10 +2551,9 @@ export class BabylonAdapter implements RendererAdapter {
     }
   }
 
-  physicsStep(_dt: number): void {
-    // Havok advances during `scene.render`. Exposed as a no-op so the System
-    // can call it uniformly across adapters.
-    void _dt;
+  physicsStep(dt: number): void {
+    // Havok advances during `scene.render`; this owes it the world's (scaled) time for that step.
+    this.physicsOwed = (this.physicsOwed ?? 0) + Math.max(0, dt);
   }
 
   physicsSetPaused(paused: boolean): void {

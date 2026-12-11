@@ -30,7 +30,8 @@ vi.mock('@babylonjs/core', async (importOriginal) => {
     setGravity(g: InstanceType<typeof core.Vector3>) { this.gravity = g.clone(); }
     setTimeStep() {}
     getTimeStep() { return 1 / 60; }
-    executeStep() {}
+    steps: number[] = [];
+    executeStep(delta: number) { this.steps.push(delta); }
     setVelocityLimits() {}
     dispose() {}
   }
@@ -82,5 +83,38 @@ describe('BabylonAdapter.physicsSetGravity', () => {
     await bootHavok(adapter);
     adapter.physicsSetGravity(1, -9.81, 2);
     expect(gravityOf(adapter)).toEqual([1, -9.81, 2]);
+  });
+});
+
+describe('BabylonAdapter steps Havok by the world\'s time', () => {
+  const stepsOf = (adapter: InstanceType<typeof BabylonAdapter>) => (adapter.getHavokPlugin() as unknown as { steps: number[] }).steps;
+  const render = (adapter: InstanceType<typeof BabylonAdapter>, real: number) => (adapter as unknown as { stepPhysics(d: number): void }).stepPhysics(real);
+
+  it('with nothing stepping physics, Havok runs on the render\'s real time', async () => {
+    const adapter = headless();
+    await bootHavok(adapter);
+    render(adapter, 0.016);
+    expect(stepsOf(adapter)).toEqual([0.016]);
+  });
+
+  it('once a world steps physics, Havok advances by the world\'s dt: slow motion, and a held world holds', async () => {
+    const adapter = headless();
+    await bootHavok(adapter);
+    // A world at a third of real speed.
+    adapter.physicsStep(0.016 / 3);
+    render(adapter, 0.016);
+    expect(stepsOf(adapter)).toHaveLength(1);
+    expect(stepsOf(adapter)[0]).toBeCloseTo(0.016 / 3, 9);
+    // A second render with no tick between: nothing more.
+    render(adapter, 0.016);
+    // A paused world (dt 0): the bodies hold still.
+    adapter.physicsStep(0);
+    render(adapter, 0.016);
+    expect(stepsOf(adapter)).toHaveLength(1);
+    // Two ticks before a render: both are owed.
+    adapter.physicsStep(0.01);
+    adapter.physicsStep(0.01);
+    render(adapter, 0.016);
+    expect(stepsOf(adapter)[1]).toBeCloseTo(0.02, 9);
   });
 });
